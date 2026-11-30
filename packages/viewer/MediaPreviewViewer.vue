@@ -4,24 +4,45 @@
       ref="wrapper"
       tabindex="-1"
       class="el-image-viewer__wrapper file-preview-viewer"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="currentItem ? currentItemLabel : '文件预览'"
       :style="{ 'z-index': viewerZIndex }"
     >
       <div class="el-image-viewer__mask" @click.self="handleMaskClick"></div>
-      <span class="el-image-viewer__btn el-image-viewer__close" @click="hide">
+      <span
+        class="el-image-viewer__btn el-image-viewer__close"
+        tabindex="0"
+        role="button"
+        aria-label="关闭"
+        @click="hide"
+        @keydown.enter.prevent="hide"
+        @keydown.space.prevent="hide"
+      >
         <i class="el-icon-close"></i>
       </span>
       <template v-if="items.length > 1">
         <span
           class="el-image-viewer__btn el-image-viewer__prev"
           :class="{ 'is-disabled': !infinite && isFirst }"
+          tabindex="0"
+          role="button"
+          aria-label="上一个"
           @click="prev"
+          @keydown.enter.prevent="prev"
+          @keydown.space.prevent="prev"
         >
           <i class="el-icon-arrow-left"></i>
         </span>
         <span
           class="el-image-viewer__btn el-image-viewer__next"
           :class="{ 'is-disabled': !infinite && isLast }"
+          tabindex="0"
+          role="button"
+          aria-label="下一个"
           @click="next"
+          @keydown.enter.prevent="next"
+          @keydown.space.prevent="next"
         >
           <i class="el-icon-arrow-right"></i>
         </span>
@@ -29,20 +50,51 @@
       <div
         v-if="isImageActive"
         class="el-image-viewer__btn el-image-viewer__actions"
+        role="toolbar"
+        aria-label="图片操作"
       >
         <div class="el-image-viewer__actions__inner">
-          <i class="el-icon-zoom-out" @click="handleImageActions('zoomOut')"></i>
-          <i class="el-icon-zoom-in" @click="handleImageActions('zoomIn')"></i>
+          <i
+            class="el-icon-zoom-out"
+            role="button"
+            tabindex="0"
+            aria-label="缩小"
+            @click="handleImageActions('zoomOut')"
+            @keydown.enter.prevent="handleImageActions('zoomOut')"
+          ></i>
+          <i
+            class="el-icon-zoom-in"
+            role="button"
+            tabindex="0"
+            aria-label="放大"
+            @click="handleImageActions('zoomIn')"
+            @keydown.enter.prevent="handleImageActions('zoomIn')"
+          ></i>
           <i class="el-image-viewer__actions__divider"></i>
-          <i :class="imageMode.icon" @click="toggleImageMode"></i>
+          <i
+            :class="imageMode.icon"
+            role="button"
+            tabindex="0"
+            :aria-label="imageModeAriaLabel"
+            @click="toggleImageMode"
+            @keydown.enter.prevent="toggleImageMode"
+          ></i>
           <i class="el-image-viewer__actions__divider"></i>
           <i
             class="el-icon-refresh-left"
+            role="button"
+            tabindex="0"
+            aria-label="逆时针旋转"
             @click="handleImageActions('anticlocelise')"
+            @keydown.enter.prevent="handleImageActions('anticlocelise')"
           ></i>
           <i
             class="el-icon-refresh-right"
+            role="button"
+            tabindex="0"
+            aria-label="顺时针旋转"
             @click="handleImageActions('clocelise')"
+            @keydown.enter.prevent="handleImageActions('clocelise')"
           ></i>
         </div>
       </div>
@@ -79,12 +131,16 @@
             :key="'e-' + currentItem.url"
             ref="activePane"
             :url="currentItem.url"
+            :parser="excelParser"
           />
           <viewer-pdf-pane
             v-else-if="currentItem.mediaKind === 'pdf'"
             :key="'p-' + currentItem.url"
             ref="activePane"
             :url="currentItem.url"
+            :page-numbers="
+              currentItem.__pdfPageNumber ? [currentItem.__pdfPageNumber] : null
+            "
           />
           <viewer-word-pane
             v-else-if="currentItem.mediaKind === 'word'"
@@ -92,6 +148,7 @@
             ref="activePane"
             :url="currentItem.url"
             :type="currentItem.type"
+            :parser="wordParser"
           />
         </template>
       </div>
@@ -100,8 +157,7 @@
 </template>
 
 <script>
-import { on, off } from "element-ui/src/utils/dom";
-import { rafThrottle, isFirefox } from "element-ui/src/utils/util";
+import { on, off, rafThrottle, isFirefox } from "../utils/dom";
 import ViewerAudioPane from "../type-handlers/panes/audio-pane.vue";
 import ViewerExcelPane from "../type-handlers/panes/excel-pane.vue";
 import ViewerImagePane from "../type-handlers/panes/image-pane.vue";
@@ -121,6 +177,17 @@ const ImageViewMode = {
     icon: "el-icon-c-scale-to-original",
   },
 };
+
+const MEDIA_KIND_LABEL = {
+  image: "图片",
+  video: "视频",
+  audio: "音频",
+  pdf: "PDF",
+  excel: "Excel",
+  word: "Word",
+};
+
+let viewerSeed = 0;
 
 export default {
   name: "MediaPreviewViewer",
@@ -154,11 +221,25 @@ export default {
       type: Boolean,
       default: true,
     },
+    /** 是否首尾循环切换 */
+    infinite: {
+      type: Boolean,
+      default: true,
+    },
+    /** 自定义 Excel 解析器 */
+    excelParser: {
+      type: Function,
+      default: null,
+    },
+    /** 自定义 Word 解析器 */
+    wordParser: {
+      type: Function,
+      default: null,
+    },
   },
   data() {
     return {
       index: this.initialIndex,
-      infinite: true,
       imageMode: ImageViewMode.CONTAIN,
       imageTransform: {
         scale: 1,
@@ -168,6 +249,7 @@ export default {
         enableTransition: false,
       },
       imageLoading: false,
+      viewerId: `file-preview-viewer-${++viewerSeed}`,
     };
   },
   computed: {
@@ -176,8 +258,26 @@ export default {
       const i = Math.min(Math.max(this.index, 0), this.items.length - 1);
       return this.items[i];
     },
+    currentItemLabel() {
+      if (!this.currentItem) return "文件预览";
+      const kind = MEDIA_KIND_LABEL[this.currentItem.mediaKind] || "文件";
+      const suffix =
+        this.items.length > 1
+          ? `（${this.index + 1} / ${this.items.length}）`
+          : "";
+      return `${kind}预览${suffix}`;
+    },
     isImageActive() {
       return !!(this.currentItem && this.currentItem.mediaKind === "image");
+    },
+    /** 真正参与左右切换的条目（PDF 的单页条目不再单独出现在序列里时仍会走这里） */
+    navigableItems() {
+      return this.items;
+    },
+    imageModeAriaLabel() {
+      return this.imageMode === ImageViewMode.CONTAIN
+        ? "切换为原始尺寸"
+        : "切换为适应窗口";
     },
     imageImgStyle() {
       if (!this.isImageActive) return {};
@@ -199,7 +299,7 @@ export default {
       return this.index === 0;
     },
     isLast() {
-      return this.index === this.items.length - 1;
+      return this.index === this.navigableItems.length - 1;
     },
     viewerZIndex() {
       return this.zIndex;
@@ -223,41 +323,21 @@ export default {
     index() {
       this.pauseMedia();
       this.resetImageTransform();
-      if (this.currentItem && this.currentItem.mediaKind === "image") {
+      if (this.isImageActive) {
         this.imageLoading = true;
       } else {
         this.imageLoading = false;
       }
     },
   },
+  created() {
+    // 打开预览时需要恢复页面滚动；用实例字段记录而非直接改 body，便于多实例安全退出
+    this._prevBodyOverflow = null;
+  },
   mounted() {
     this._keyDownHandler = (e) => {
-      e.stopPropagation();
-      const keyCode = e.keyCode;
-      if (keyCode === 27) {
-        this.hide();
-        return;
-      }
-      if (keyCode === 37) {
-        this.prev();
-        return;
-      }
-      if (keyCode === 39) {
-        this.next();
-        return;
-      }
-      if (this.isImageActive) {
-        if (keyCode === 32) {
-          e.preventDefault();
-          this.toggleImageMode();
-        } else if (keyCode === 38) {
-          e.preventDefault();
-          this.handleImageActions("zoomIn");
-        } else if (keyCode === 40) {
-          e.preventDefault();
-          this.handleImageActions("zoomOut");
-        }
-      }
+      if (!this.isInsideViewer(e.target) && e.target !== document.body) return;
+      this.handleKey(e);
     };
     this._mouseWheelHandler = rafThrottle((e) => {
       if (!this.isImageActive || this.imageLoading) return;
@@ -283,6 +363,8 @@ export default {
     ) {
       document.body.appendChild(this.$el);
     }
+    this._prevBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     this.$nextTick(() => {
       const w = this.$refs.wrapper;
       if (w) w.focus();
@@ -295,6 +377,10 @@ export default {
     off(document, mousewheelEventName, this._mouseWheelHandler);
     this._mouseWheelHandler = null;
     this.teardownImageDrag();
+    if (this._prevBodyOverflow !== null) {
+      document.body.style.overflow = this._prevBodyOverflow;
+      this._prevBodyOverflow = null;
+    }
     if (
       this.appendToBody &&
       this.$el &&
@@ -305,6 +391,45 @@ export default {
     }
   },
   methods: {
+    isInsideViewer(target) {
+      const root = this.$el;
+      if (!root || !target) return false;
+      return target === root || root.contains(target);
+    },
+    /** 兼容单测 / 外部调用 */
+    onViewerKeydown(e) {
+      this.handleKey(e);
+    },
+    handleKey(e) {
+      const keyCode = e.keyCode;
+      if (keyCode === 27) {
+        e.stopPropagation();
+        this.hide();
+        return;
+      }
+      if (keyCode === 37) {
+        e.stopPropagation();
+        this.prev();
+        return;
+      }
+      if (keyCode === 39) {
+        e.stopPropagation();
+        this.next();
+        return;
+      }
+      if (this.isImageActive) {
+        if (keyCode === 32) {
+          e.preventDefault();
+          this.toggleImageMode();
+        } else if (keyCode === 38) {
+          e.preventDefault();
+          this.handleImageActions("zoomIn");
+        } else if (keyCode === 40) {
+          e.preventDefault();
+          this.handleImageActions("zoomOut");
+        }
+      }
+    },
     teardownImageDrag() {
       if (this._dragHandler) {
         off(document, "mousemove", this._dragHandler);
@@ -313,6 +438,14 @@ export default {
       if (this._mouseupHandler) {
         off(document, "mouseup", this._mouseupHandler);
         this._mouseupHandler = null;
+      }
+      if (this._touchMoveHandler) {
+        off(document, "touchmove", this._touchMoveHandler);
+        this._touchMoveHandler = null;
+      }
+      if (this._touchendHandler) {
+        off(document, "touchend", this._touchendHandler);
+        this._touchendHandler = null;
       }
     },
     hide() {
@@ -333,15 +466,15 @@ export default {
       if (this.maskClosableEffective) this.hide();
     },
     prev() {
-      if (this.items.length <= 1) return;
+      const len = this.navigableItems.length;
+      if (len <= 1) return;
       if (this.isFirst && !this.infinite) return;
-      const len = this.items.length;
       this.index = (this.index - 1 + len) % len;
     },
     next() {
-      if (this.items.length <= 1) return;
+      const len = this.navigableItems.length;
+      if (len <= 1) return;
       if (this.isLast && !this.infinite) return;
-      const len = this.items.length;
       this.index = (this.index + 1) % len;
     },
     pauseMedia() {
@@ -441,5 +574,23 @@ export default {
 
 .file-preview-viewer .el-image-viewer__btn {
   z-index: 2;
+}
+
+/* 各类型 pane 限制在画布内，块级内容自行滚动 */
+.file-preview-viewer .media-preview-viewer__canvas > * {
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.file-preview-viewer .media-preview-viewer__canvas {
+  padding: 0 48px;
+  box-sizing: border-box;
+  /* 内容居中显示，避免短文档贴在顶部、长文档撑满。
+     注意：不要给子元素加 `margin: auto`——图片的 imgStyle 会内联
+     marginTop/marginLeft 实现拖拽偏移，会覆盖 auto 导致图片顶到上方。 */
+  align-items: center;
+  justify-content: center;
 }
 </style>

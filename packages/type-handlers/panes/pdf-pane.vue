@@ -26,6 +26,11 @@ export default {
       type: String,
       required: true,
     },
+    /** 允许业务侧覆盖渲染的分页范围；缺省渲染全部页 */
+    pageNumbers: {
+      type: Array,
+      default: null,
+    },
   },
   data() {
     return {
@@ -44,29 +49,50 @@ export default {
       },
     },
   },
+  beforeDestroy() {
+    this.abortLoading();
+  },
   methods: {
     pause() {},
     resetPlayback() {},
+    abortLoading() {
+      this.loadingId += 1;
+      if (this._controller) {
+        this._controller.abort();
+        this._controller = null;
+      }
+    },
     async loadPages() {
-      const id = ++this.loadingId;
+      this.abortLoading();
+      const id = this.loadingId;
+      const controller =
+        typeof AbortController !== "undefined" ? new AbortController() : null;
+      this._controller = controller;
       this.error = false;
       this.errorMessage = "";
       this.loading = true;
       this.pages = [];
       try {
-        const pages = await renderPdfPagesToImages(this.url);
+        const pages = await renderPdfPagesToImages(this.url, {
+          pageNumbers: Array.isArray(this.pageNumbers)
+            ? this.pageNumbers
+            : null,
+          signal: controller ? controller.signal : null,
+        });
         if (id !== this.loadingId) return;
         this.pages = pages;
       } catch (err) {
         if (id !== this.loadingId) return;
         this.error = true;
-        this.errorMessage = err && err.message ? err.message : String(err || "");
+        this.errorMessage =
+          err && err.message ? err.message : String(err || "");
         if (process.env.NODE_ENV !== "production") {
           // 透出底层异常，便于判断是兼容性、网络还是 CORS 问题
           console.error("[FilePreview][PDF] render failed", err);
         }
       } finally {
         if (id === this.loadingId) this.loading = false;
+        if (this._controller === controller) this._controller = null;
       }
     },
   },

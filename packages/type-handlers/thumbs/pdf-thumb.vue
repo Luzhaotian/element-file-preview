@@ -1,11 +1,11 @@
 <template>
   <div class="pdf-thumb">
     <img
-      v-if="coverSrc"
+      v-if="displaySrc"
       class="pdf-thumb__img"
-      :src="coverSrc"
+      :src="displaySrc"
       alt="PDF"
-      @error="coverSrc = ''"
+      @error="onImgError"
     />
     <div v-else class="pdf-thumb__placeholder">PDF</div>
   </div>
@@ -21,12 +21,25 @@ export default {
       type: String,
       required: true,
     },
+    /**
+     * 外部（FilePreview）已渲染好的封面图。有值时直接使用，
+     * 避免同一份 PDF 在缩略区被重复渲染。
+     */
+    coverSrc: {
+      type: String,
+      default: "",
+    },
   },
   data() {
     return {
-      coverSrc: "",
+      renderedCover: "",
       loadingId: 0,
     };
+  },
+  computed: {
+    displaySrc() {
+      return this.coverSrc || this.renderedCover;
+    },
   },
   watch: {
     url: {
@@ -35,22 +48,50 @@ export default {
         this.loadCover();
       },
     },
+    coverSrc() {
+      // 父组件补上了封面后，取消本地兜底渲染
+      if (this.coverSrc) this.cancel();
+    },
+  },
+  beforeDestroy() {
+    this.cancel();
   },
   methods: {
+    cancel() {
+      this.loadingId += 1;
+      if (this._controller) {
+        this._controller.abort();
+        this._controller = null;
+      }
+    },
+    onImgError() {
+      this.renderedCover = "";
+    },
     async loadCover() {
-      const id = ++this.loadingId;
-      this.coverSrc = "";
+      this.cancel();
+      if (this.coverSrc) return;
+      const id = this.loadingId;
+      this.renderedCover = "";
       if (!this.url) return;
+      const controller =
+        typeof AbortController !== "undefined" ? new AbortController() : null;
+      this._controller = controller;
       try {
-        const pages = await renderPdfPagesToImages(this.url);
+        // 只渲染封面页：避免大 PDF 每格缩略都整本渲染
+        const pages = await renderPdfPagesToImages(this.url, {
+          maxPages: 1,
+          signal: controller ? controller.signal : null,
+        });
         if (id !== this.loadingId) return;
-        this.coverSrc = pages[0] ? pages[0].src : "";
+        this.renderedCover = pages[0] ? pages[0].src : "";
       } catch (err) {
         if (id !== this.loadingId) return;
-        this.coverSrc = "";
+        this.renderedCover = "";
         if (process.env.NODE_ENV !== "production") {
           console.error("[FilePreview][PDF] thumb render failed", err);
         }
+      } finally {
+        if (this._controller === controller) this._controller = null;
       }
     },
   },

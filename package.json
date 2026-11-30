@@ -1,11 +1,14 @@
 {
   "name": "element-file-preview",
-  "version": "0.2.1",
+  "version": "1.1.0",
   "private": false,
-  "description": "文件预览 — Vue 2 + Element UI：图片 / 视频 / 音频缩略与全屏预览（el-image-viewer 样式遮罩）",
+  "description": "文件预览 — Vue 2 + Element UI：图片 / 视频 / 音频 / PDF / Excel / Word 缩略与全屏预览（el-image-viewer 样式遮罩）",
   "main": "dist/element-file-preview.umd.js",
   "files": [
-    "dist"
+    "dist",
+    "types",
+    "README.md",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
@@ -21,9 +24,16 @@
   },
   "keywords": [
     "element",
+    "element-ui",
     "file",
     "preview",
     "image",
+    "video",
+    "audio",
+    "pdf",
+    "excel",
+    "word",
+    "vue",
     "vue2"
   ],
   "peerDependencies": {
@@ -31,33 +41,49 @@
     "vue": "^2.6.0"
   },
   "scripts": {
-    "serve": "vue-cli-service serve",
+    "serve": "npm run copy:pdf-worker && vue-cli-service serve",
     "build": "vue-cli-service build",
-    "lint": "vue-cli-service lint",
-    "lint:ci": "vue-cli-service lint --no-fix",
-    "format": "prettier --write \"**/*.{js,vue,json,css,md,html}\" --ignore-path .prettierignore",
-    "format:check": "prettier --check \"**/*.{js,vue,json,css,md,html}\" --ignore-path .prettierignore",
-    "lib": "vue-cli-service build --target lib --name element-file-preview packages/index.js",
+    "lint": "vue-cli-service lint src packages tests scripts *.js",
+    "lint:ci": "vue-cli-service lint --no-fix src packages tests scripts *.js",
+    "format": "prettier --write . --ignore-path .prettierignore",
+    "format:check": "prettier --check . --ignore-path .prettierignore",
+    "lib": "vue-cli-service build --target lib --name element-file-preview packages/index.js && node scripts/copy-pdf-worker.js dist/pdfjs",
     "publish:npm": "npm publish --registry=https://registry.npmjs.org/ --access public",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build:lib": "vue-cli-service build --target lib --name element-file-preview packages/index.js && node scripts/copy-pdf-worker.js dist/pdfjs",
+    "copy:pdf-worker": "node scripts/copy-pdf-worker.js",
+    "lint:commit": "commitlint --edit",
+    "setup": "npm ci && npm run copy:pdf-worker"
   },
   "lint-staged": {
-    "*.{js,vue}": "eslint --max-warnings 0 --fix"
+    "*.{js,vue}": [
+      "eslint --max-warnings 0 --fix",
+      "prettier --write --ignore-path .prettierignore"
+    ],
+    "*.{json,css,scss,less,md,html,yml,yaml,ts}": "prettier --write --ignore-path .prettierignore"
   },
   "devDependencies": {
     "@babel/core": "^7.12.16",
     "@babel/eslint-parser": "^7.12.16",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@vitejs/plugin-vue2": "^2.3.4",
     "@vue/cli-plugin-babel": "~5.0.0",
     "@vue/cli-plugin-eslint": "~5.0.0",
     "@vue/cli-service": "~5.0.0",
+    "@vue/test-utils": "^1.3.6",
     "core-js": "^3.8.3",
     "element-ui": "^2.15.14",
     "eslint": "^7.32.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-vue": "^8.0.3",
     "husky": "^9.1.7",
+    "jsdom": "^31.0.1",
     "lint-staged": "^16.4.0",
     "prettier": "^3.8.3",
+    "vitest": "^5.1.2",
     "vue": "^2.6.14",
     "vue-template-compiler": "^2.6.14"
   },
@@ -83,13 +109,34 @@
     ],
     "parserOptions": {
       "parser": "@babel/eslint-parser",
-      "requireConfigFile": false
+      "requireConfigFile": false,
+      "ecmaVersion": 2020,
+      "sourceType": "module"
     },
-    "rules": {}
+    "globals": {
+      "globalThis": "readonly"
+    }
   },
   "dependencies": {
     "mammoth": "^1.12.0",
-    "pdfjs-dist": "^5.6.205",
-    "xlsx": "^0.18.5"
+    "pdfjs-dist": "^6.5.438"
+  },
+  "module": "dist/element-file-preview.umd.js",
+  "unpkg": "dist/element-file-preview.umd.min.js",
+  "jsdelivr": "dist/element-file-preview.umd.min.js",
+  "types": "types/index.d.ts",
+  "exports": {
+    ".": {
+      "default": "./dist/element-file-preview.umd.js"
+    },
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": "^22.22.2 || >=24.15.0"
+  },
+  "overrides": {
+    "@xmldom/xmldom": "^0.9.12"
   }
 }

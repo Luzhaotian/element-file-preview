@@ -3,6 +3,7 @@
     class="file-preview-thumb"
     role="button"
     tabindex="0"
+    :aria-label="ariaLabel"
     @click="onActivate"
     @keydown.enter.prevent="onActivate"
     @keydown.space.prevent="onActivate"
@@ -20,7 +21,11 @@
     />
     <audio-preview-thumb v-else-if="isAudio" />
     <excel-preview-thumb v-else-if="isExcel" />
-    <pdf-preview-thumb v-else-if="isPdf" :url="item.url" />
+    <pdf-preview-thumb
+      v-else-if="isPdf"
+      :url="item.url"
+      :cover-src="item.__thumbCoverSrc || ''"
+    />
     <word-preview-thumb v-else-if="isWord" />
     <div v-else class="file-preview-thumb__placeholder" aria-hidden="true" />
   </div>
@@ -33,8 +38,17 @@ import PdfPreviewThumb from "../type-handlers/thumbs/pdf-thumb.vue";
 import VideoPreviewThumb from "../type-handlers/thumbs/video-thumb.vue";
 import WordPreviewThumb from "../type-handlers/thumbs/word-thumb.vue";
 
+const MEDIA_KIND_LABEL = {
+  image: "图片",
+  video: "视频",
+  audio: "音频",
+  pdf: "PDF",
+  excel: "Excel",
+  word: "Word",
+};
+
 /**
- * 单格缩略：根据 `item.mediaKind` 渲染图片 / 视频 / 音频（与 FilePreview 解析后的条目一致）。
+ * 单格缩略：根据 `item.mediaKind` 渲染图片 / 视频 / 音频 / PDF / Excel / Word。
  * @emits activate 点击或键盘确认时抛出，参数为当前 `item`
  */
 export default {
@@ -79,6 +93,12 @@ export default {
     isWord() {
       return this.item.mediaKind === "word";
     },
+    ariaLabel() {
+      const kind = MEDIA_KIND_LABEL[this.item.mediaKind] || "文件";
+      const name =
+        this.item.name || (this.item.__thumbPdfSourceUrl ? "PDF 文档" : "");
+      return name ? `预览${kind}：${name}` : `预览${kind}`;
+    },
   },
   methods: {
     onActivate() {
@@ -94,6 +114,10 @@ export default {
   height: 100%;
   cursor: pointer;
   outline: none;
+}
+
+.file-preview-thumb:focus-visible {
+  box-shadow: inset 0 0 0 2px #409eff;
 }
 
 .file-preview-thumb__img {

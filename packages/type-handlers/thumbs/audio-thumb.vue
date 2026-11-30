@@ -1,6 +1,6 @@
 <template>
   <div class="audio-thumb">
-    <i class="el-icon-headset audio-thumb__icon" />
+    <i class="el-icon-headset audio-thumb__icon" aria-hidden="true" />
     <span class="audio-thumb__label">{{ label }}</span>
   </div>
 </template>

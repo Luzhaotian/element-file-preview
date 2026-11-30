@@ -47,14 +47,45 @@ const KNOWN_OTHER_EXT = {
   pdf: "application/pdf",
 };
 
+/** 允许显式传入的“语义类型”别名（不区分大小写） */
+const TYPE_ALIASES = {
+  image: "image",
+  img: "image",
+  video: "video",
+  audio: "audio",
+  pdf: "pdf",
+  excel: "excel",
+  xls: "excel",
+  xlsx: "excel",
+  csv: "excel",
+  word: "word",
+  doc: "word",
+  docx: "word",
+};
+
+/** 去掉 MIME 参数与空白，统一小写 */
+function normalizeTypeString(type) {
+  if (type == null) return "";
+  const s = String(type).trim().toLowerCase();
+  if (!s) return "";
+  return s.split(";")[0].trim();
+}
+
+/** 从文件名中去掉 query / hash / 目录 */
+function basenameOf(name) {
+  const raw = String(name).replace(/\\/g, "/");
+  const noQuery = raw.split("?")[0].split("#")[0];
+  return noQuery.split("/").pop() || "";
+}
+
 /**
- * 从文件名（可含路径）推断 MIME；无法识别返回 "unknown"
+ * 从文件名（可含路径、query、hash）推断 MIME；无法识别返回 "unknown"
  * @param {string} name
  * @returns {string}
  */
 export function inferTypeFromFileName(name) {
   if (name == null || typeof name !== "string") return "unknown";
-  const base = name.replace(/\\/g, "/").split("/").pop() || "";
+  const base = basenameOf(name.trim());
   const dot = base.lastIndexOf(".");
   if (dot === -1 || dot === base.length - 1) return "unknown";
   const ext = base.slice(dot + 1).toLowerCase();
@@ -81,13 +112,15 @@ export function inferTypeFromUrl(url) {
   const lower = s.toLowerCase();
   if (lower.startsWith("data:")) {
     const semi = lower.indexOf(";");
-    const mime = semi > 5 ? lower.slice(5, semi) : "";
+    const comma = lower.indexOf(",");
+    const end = semi !== -1 && (comma === -1 || semi < comma) ? semi : comma;
+    const mime = end > 5 ? lower.slice(5, end).trim() : "";
     return mime || "unknown";
   }
 
   let pathname = "";
   try {
-    pathname = new URL(s).pathname;
+    pathname = new URL(s, "http://localhost/").pathname;
   } catch {
     pathname = s.split("?")[0].split("#")[0];
   }
@@ -101,17 +134,26 @@ export function inferTypeFromUrl(url) {
  * @returns {'image' | 'video' | 'audio' | 'pdf' | 'excel' | 'word' | null}
  */
 export function mediaKindFromType(type) {
-  if (type == null || type === "" || type === "unknown") return null;
-  const t = String(type).trim().toLowerCase();
+  const t = normalizeTypeString(type);
+  if (!t || t === "unknown") return null;
 
   if (t === "image" || t.startsWith("image/")) return "image";
   if (t === "video" || t.startsWith("video/")) return "video";
   if (t === "audio" || t.startsWith("audio/")) return "audio";
-  if (t === "pdf" || t === "application/pdf") return "pdf";
+  if (
+    t === "pdf" ||
+    t === "application/pdf" ||
+    t === "application/x-pdf" ||
+    t === "application/acrobat"
+  ) {
+    return "pdf";
+  }
   if (
     t === "excel" ||
     t === "text/csv" ||
+    t === "application/csv" ||
     t === "application/vnd.ms-excel" ||
+    t === "application/x-msexcel" ||
     t === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
     t === "application/vnd.ms-excel.sheet.macroenabled.12"
   ) {
@@ -120,7 +162,9 @@ export function mediaKindFromType(type) {
   if (
     t === "word" ||
     t === "application/msword" ||
-    t === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    t === "application/vnd.ms-word" ||
+    t ===
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   ) {
     return "word";
   }
@@ -138,10 +182,21 @@ export function mediaKindFromType(type) {
   return null;
 }
 
+/** 判断一个归一化后的条目能否预览 */
+export function isPreviewSupported(item) {
+  return !!(item && item.supported && item.mediaKind);
+}
+
+/** 传入的 type 是否是语义别名（image/video/…），便于回填具体 MIME */
+export function expandTypeAlias(type) {
+  const t = normalizeTypeString(type);
+  return TYPE_ALIASES[t] || t;
+}
+
 /**
  * 将本地 File / Blob 文件转为可交给 FilePreview 的条目（`URL.createObjectURL`，适用于文件流 / 本地上传预览）。
  * 返回项带 `__isObjectUrl: true`，便于在卸载时调用 `revokePreviewObjectUrls` 释放内存。
- * @param {File|Blob|File[]|FileList|Blob[]} files
+ * @param {File|Blob|File[]|FileList|Blob[]|Array<{file: File|Blob, url?: string}>} files
  * @param {{ resetOnClose?: boolean }} [options]
  * @returns {Array<{ url: string, type: string, name: string, resetOnClose: boolean, __isObjectUrl: boolean }>}
  */
@@ -151,7 +206,10 @@ export function previewItemsFromFiles(files, options = {}) {
   if (files instanceof File || files instanceof Blob) {
     list = [files];
   } else {
-    list = Array.from(files || []).filter((f) => f instanceof Blob);
+    // 兼容 el-upload 的 file.raw 数组、以及 { file, url } 形式的包装
+    list = Array.from(files || [])
+      .map((f) => (f && f.file instanceof Blob ? f.file : f))
+      .filter((f) => f instanceof Blob);
   }
   return list.map((blob) => {
     const name = blob instanceof File ? blob.name : "";
@@ -177,14 +235,19 @@ export function previewItemsFromFiles(files, options = {}) {
 }
 
 /**
- * 释放 `previewItemsFromFiles` 或任意 `blob:` 对象 URL（传入的数组可为 FilePreview 的 `urls` 子集）。
+ * 释放对象 URL。
+ * 默认只释放 `__isObjectUrl === true` 的条目（即 `previewItemsFromFiles` 生成的、由本库持有的 URL），
+ * 避免误释放业务侧自行创建并复用的 `blob:` 地址；传 `{ onlyOwned: false }` 可释放所有 `blob:`。
  * @param {Array<{ url?: string, __isObjectUrl?: boolean }|null|undefined>} items
+ * @param {{ onlyOwned?: boolean }} [options]
  */
-export function revokePreviewObjectUrls(items) {
+export function revokePreviewObjectUrls(items, options = {}) {
+  const onlyOwned = options.onlyOwned !== false;
   if (!Array.isArray(items)) return;
   items.forEach((item) => {
     if (!item || typeof item.url !== "string") return;
     if (!item.url.startsWith("blob:")) return;
+    if (onlyOwned && item.__isObjectUrl !== true) return;
     try {
       URL.revokeObjectURL(item.url);
     } catch {
@@ -195,13 +258,30 @@ export function revokePreviewObjectUrls(items) {
 
 /**
  * @param {Array<{ url: string, type?: string, name?: string, poster?: string, resetOnClose?: boolean, __isObjectUrl?: boolean }>} items
- * @returns {Array<{ url: string, type: string, mediaKind: 'image'|'video'|'audio'|'pdf'|'excel'|'word'|null, poster: string, resetOnClose: boolean, supported: boolean, typeSource: 'explicit' | 'inferred' }>}
+ * @param {{ warn?: boolean }} [options] `warn` 默认在非生产环境为 true
+ * @returns {Array<{
+ *   url: string,
+ *   name: string,
+ *   type: string,
+ *   mediaKind: 'image'|'video'|'audio'|'pdf'|'excel'|'word'|null,
+ *   poster: string,
+ *   resetOnClose: boolean,
+ *   supported: boolean,
+ *   typeSource: 'explicit' | 'inferred' | 'none',
+ *   __isObjectUrl: boolean
+ * }>}
  */
-export function normalizePreviewItems(items) {
+export function normalizePreviewItems(items, options = {}) {
   if (!Array.isArray(items)) return [];
+  const shouldWarn =
+    options.warn !== false && process.env.NODE_ENV !== "production";
 
   return items.map((raw, index) => {
     const url = raw && typeof raw.url === "string" ? raw.url : "";
+    const name =
+      raw && raw.name != null && typeof raw.name === "string"
+        ? raw.name.trim()
+        : "";
     const poster =
       raw && raw.poster != null && typeof raw.poster === "string"
         ? raw.poster
@@ -210,40 +290,58 @@ export function normalizePreviewItems(items) {
     let type = raw && raw.type != null ? String(raw.type).trim() : "";
     let typeSource = "explicit";
 
-    if (!type) {
-      const name = raw && raw.name != null ? String(raw.name).trim() : "";
-      if (name) {
-        const inferred = inferTypeFromFileName(name);
-        if (inferred !== "unknown") {
-          type = inferred;
-          typeSource = "inferred";
-        }
+    // 只写了语义别名（如 "image"）时，尽量补全为具体 MIME，便于 <source>/下载等场景。
+    if (type) {
+      const expanded = expandTypeAlias(type);
+      if (expanded !== normalizeTypeString(type)) type = expanded;
+      else if (KNOWN_OTHER_EXT[type.toLowerCase()]) {
+        type = KNOWN_OTHER_EXT[type.toLowerCase()];
+      }
+    }
+
+    if (!type && name) {
+      const inferred = inferTypeFromFileName(name);
+      if (inferred !== "unknown") {
+        type = inferred;
+        typeSource = "inferred";
       }
     }
 
     if (!type) {
-      type = inferTypeFromUrl(url);
-      typeSource = "inferred";
+      const inferred = inferTypeFromUrl(url);
+      if (inferred !== "unknown") {
+        type = inferred;
+        typeSource = "inferred";
+      } else {
+        typeSource = "none";
+      }
     }
 
     const mediaKind = mediaKindFromType(type);
     const supported = mediaKind !== null;
 
-    if (!supported && process.env.NODE_ENV !== "production") {
-      console.warn(
-        "[FilePreview] 类型无法识别或当前不支持预览，请为该条传入明确的 type（如 image/png、video/mp4、audio/mpeg）。",
-        { index, url, type, typeSource }
-      );
+    if (!supported && shouldWarn) {
+      const reason = !url
+        ? "缺少 url"
+        : "类型无法识别或当前不支持预览，请为该条传入明确的 type（如 image/png、video/mp4、audio/mpeg）";
+      console.warn(`[FilePreview] ${reason}`, {
+        index,
+        url,
+        type,
+        typeSource,
+      });
     }
 
     return {
       url,
+      name,
       type,
       mediaKind: supported ? mediaKind : null,
       poster,
       resetOnClose,
       supported,
       typeSource,
+      __isObjectUrl: !!(raw && raw.__isObjectUrl === true),
     };
   });
 }

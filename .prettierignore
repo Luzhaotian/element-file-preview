@@ -3,3 +3,9 @@ node_modules
 package-lock.json
 coverage
 *.min.js
+public/pdfjs
+.playwright-mcp
+
+# 文档排版为手工维护，避免格式化产生大量无关 diff
+README.md
+CHANGELOG.md

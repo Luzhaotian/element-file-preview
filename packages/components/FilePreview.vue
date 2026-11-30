@@ -20,6 +20,9 @@
       :initial-index="viewerIndex"
       :z-index="viewerZIndex"
       :mask-closable="maskClosableEffective"
+      :infinite="infinite"
+      :excel-parser="excelParser"
+      :word-parser="wordParser"
       @close="closeViewer"
     />
   </div>
@@ -34,7 +37,13 @@ import {
 } from "../utils/resolve-items";
 import { renderPdfPagesToImages } from "../utils/pdf-render";
 
-/** 文件预览（图片 / 视频 / 音频 / PDF，可继续扩展类型） */
+/**
+ * 文件预览（图片 / 视频 / 音频 / PDF / Excel / Word）。
+ *
+ * 数据流：urls → normalizePreviewItems() → 缩略图 / 全屏序列。
+ * PDF 会先以「整份文件」出现在缩略区，再异步拆成页条目供全屏逐页切换；
+ * 缩略图只渲染封面页，避免大文件整本渲染。
+ */
 export default {
   name: "FilePreview",
   components: {
@@ -57,7 +66,8 @@ export default {
               (item.poster == null || typeof item.poster === "string") &&
               (item.name == null || typeof item.name === "string") &&
               (item.type == null || typeof item.type === "string") &&
-              (item.resetOnClose == null || typeof item.resetOnClose === "boolean") &&
+              (item.resetOnClose == null ||
+                typeof item.resetOnClose === "boolean") &&
               (item.__isObjectUrl == null ||
                 typeof item.__isObjectUrl === "boolean")
           )
@@ -85,6 +95,21 @@ export default {
     pdfThumbCoverOnly: {
       type: Boolean,
       default: true,
+    },
+    /** 全屏左右切换是否首尾循环 */
+    infinite: {
+      type: Boolean,
+      default: true,
+    },
+    /** 自定义 Excel 解析器：parser(arrayBuffer) => sheets */
+    excelParser: {
+      type: Function,
+      default: null,
+    },
+    /** 自定义 Word 解析器：parser(arrayBuffer, type) => html */
+    wordParser: {
+      type: Function,
+      default: null,
     },
   },
   data() {
@@ -148,80 +173,125 @@ export default {
       },
     },
   },
+  beforeDestroy() {
+    this.abortPdfRenders();
+    revokePreviewObjectUrls(this.urls || []);
+    this.prevBlobUrlSnapshot = [];
+    if (this.viewerVisible) {
+      document.body.style.overflow = this.prevBodyOverflow;
+    }
+  },
   methods: {
     buildThumbItems(supported, pageMap) {
-      const thumbItems = supported.map((item) => {
-        if (item.mediaKind !== "pdf") return item;
-        const pages = pageMap[item.url] || [];
-        if (!pages.length) return item;
-        if (!this.pdfThumbCoverOnly) {
-          return pages;
+      const coverOnly = this.pdfThumbCoverOnly;
+      const items = [];
+      supported.forEach((item) => {
+        if (item.mediaKind !== "pdf") {
+          items.push(item);
+          return;
         }
-        return {
-          ...pages[0],
+        const pages = pageMap[item.url] || [];
+        if (!pages.length) {
+          items.push(item);
+          return;
+        }
+        if (!coverOnly) {
+          pages.forEach((page) => items.push(page));
+          return;
+        }
+        // 封面模式：缩略格仍是「PDF 那一项」，但复用第一页渲染结果，避免再渲染一次
+        items.push({
+          ...item,
           __thumbPdfSourceUrl: item.url,
-        };
+          __thumbCoverSrc: pages[0].src,
+        });
       });
-      return thumbItems.flat();
+      return items;
+    },
+    abortPdfRenders() {
+      this.resolveSeq += 1;
+      if (this._pdfControllers) {
+        this._pdfControllers.forEach((c) => c.abort());
+        this._pdfControllers = [];
+      }
     },
     async resolveUrls(val) {
-      const seq = ++this.resolveSeq;
+      this.abortPdfRenders();
+      const seq = this.resolveSeq;
       const next = Array.isArray(val) ? val : [];
+
+      // 1) 释放已从 urls 中移除的、由本库创建的 blob URL
       const nextUrlSet = new Set(
         next.map((u) => u && u.url).filter((url) => typeof url === "string")
       );
       (this.prevBlobUrlSnapshot || []).forEach((item) => {
-        if (
-          item &&
-          item.url &&
-          item.url.startsWith("blob:") &&
-          !nextUrlSet.has(item.url)
-        ) {
+        if (item && item.url && !nextUrlSet.has(item.url)) {
           revokePreviewObjectUrls([item]);
         }
       });
+      // 只记录由本库创建（__isObjectUrl === true）的对象 URL，避免误释放业务方自建的 blob:
       this.prevBlobUrlSnapshot = next
-        .filter((u) => u && typeof u.url === "string" && u.url.startsWith("blob:"))
+        .filter(
+          (u) =>
+            u &&
+            typeof u.url === "string" &&
+            u.url.startsWith("blob:") &&
+            u.__isObjectUrl === true
+        )
         .map((u) => ({ url: u.url, __isObjectUrl: true }));
+
+      // 2) 归一化
       const normalized = normalizePreviewItems(next);
       const supported = [];
-      const pageMap = {};
       const pdfItems = [];
-      for (const item of normalized) {
-        if (!item.supported || !item.mediaKind) continue;
+      normalized.forEach((item) => {
+        if (!item.supported || !item.mediaKind) return;
         supported.push(item);
         if (item.mediaKind === "pdf") pdfItems.push(item);
-      }
+      });
       if (seq !== this.resolveSeq) return;
-      // 先渲染基础列表，避免上传项被 PDF 拆页阻塞而“不显示”。
+
+      // 3) 先渲染基础列表，避免上传项被 PDF 拆页阻塞而“不显示”
       this.pdfPageMap = {};
       this.resolvedItems = this.buildThumbItems(supported, {});
 
+      // 4) 异步补齐 PDF 页（逐条、可中断）
+      if (!pdfItems.length) return;
+      this._pdfControllers = [];
       for (const item of pdfItems) {
+        const controller =
+          typeof AbortController !== "undefined" ? new AbortController() : null;
+        if (controller) this._pdfControllers.push(controller);
         try {
-          const pages = await renderPdfPagesToImages(item.url);
+          // eslint-disable-next-line no-await-in-loop
+          const pages = await renderPdfPagesToImages(item.url, {
+            // 封面模式下缩略图只需要第一页；全屏再按需整本渲染
+            maxPages: this.pdfThumbCoverOnly ? 1 : Infinity,
+            signal: controller ? controller.signal : null,
+          });
           if (seq !== this.resolveSeq) return;
-          pageMap[item.url] = pages.map((page) => ({
-            ...item,
-            __fromPdf: true,
-            __pdfSourceUrl: item.url,
-            __pdfPageNumber: page.pageNumber,
-            url: page.src,
-            type: "image/png",
-            mediaKind: "image",
-            poster: "",
-          }));
+          this.pdfPageMap = {
+            ...this.pdfPageMap,
+            [item.url]: pages.map((page) => ({
+              ...item,
+              __fromPdf: true,
+              __pdfSourceUrl: item.url,
+              __pdfPageNumber: page.pageNumber,
+              url: page.src,
+              name: page.src,
+              type: "image/png",
+              mediaKind: "image",
+              poster: "",
+              __isObjectUrl: false,
+            })),
+          };
+          this.resolvedItems = this.buildThumbItems(supported, this.pdfPageMap);
         } catch {
           // 拆页失败则保持 pdf 项可预览（按原始类型）
-          pageMap[item.url] = [];
+          if (seq !== this.resolveSeq) return;
+          this.pdfPageMap = { ...this.pdfPageMap, [item.url]: [] };
         }
-        if (seq !== this.resolveSeq) return;
-        this.pdfPageMap = { ...pageMap };
-        this.resolvedItems = this.buildThumbItems(supported, pageMap);
       }
-      if (seq !== this.resolveSeq) return;
-      this.pdfPageMap = pageMap;
-      this.resolvedItems = this.buildThumbItems(supported, pageMap);
     },
     onThumbActivate(entry) {
       let i = -1;
@@ -250,28 +320,13 @@ export default {
       if (index < 0 || index >= this.viewerEntries.length) return;
       this.viewerIndex = index;
       if (!this.viewerVisible) {
-        this.prevBodyOverflow = document.body.style.overflow;
-        document.body.style.overflow = "hidden";
+        // body 滚动锁定由 MediaPreviewViewer 统一处理
         this.viewerVisible = true;
       }
     },
     closeViewer() {
-      if (this.viewerVisible) {
-        document.body.style.overflow = this.prevBodyOverflow;
-        this.viewerVisible = false;
-      }
+      this.viewerVisible = false;
     },
-  },
-  beforeDestroy() {
-    revokePreviewObjectUrls(
-      (this.urls || []).filter(
-        (u) => u && typeof u.url === "string" && u.url.startsWith("blob:")
-      )
-    );
-    this.prevBlobUrlSnapshot = [];
-    if (this.viewerVisible) {
-      document.body.style.overflow = this.prevBodyOverflow;
-    }
   },
 };
 </script>

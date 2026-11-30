@@ -1,0 +1,134 @@
+# element-file-preview — 项目约定
+
+> 本文件供 AI 助手（Cursor / Claude Code 等）阅读。**所有产出的代码注释、文档与提交信息优先使用中文**。
+
+## 项目速览
+
+- **技术栈**：Vue 2（Options API）+ Element UI 2.x，构建工具 Vue CLI 5。
+- **Node 版本**：以 `.nvmrc` 为准（当前 `24.18.0`），`package.json` 的 `engines` 为 `^22.22.2 || >=24.15.0`（受 jsdom / vitest 限制）。切换分支后先 `nvm use`。
+- **产物**：UMD / CommonJS 库，入口 `packages/index.js`，构建输出 `dist/`。
+- **能力**：图片 / 视频 / 音频 / PDF / Excel / Word 的缩略图 + 全屏预览。
+- **运行依赖**：`pdfjs-dist`（按需 `import()`）、`mammoth`（按需 `import()`）、Excel 默认从 SheetJS CDN 加载。
+- **测试**：vitest（`tests/**/*.test.js`），组件测试用 `@vue/test-utils` + jsdom。
+
+## 目录结构
+
+```
+packages/                 库源码（真正发布的部分）
+├── index.js              install + 具名导出
+├── components/           FilePreview.vue / FilePreviewThumb.vue
+├── viewer/               MediaPreviewViewer.vue（全屏壳层）
+├── type-handlers/
+│   ├── thumbs/           各类型缩略格
+│   └── panes/            各类型全屏面板
+└── utils/                resolve-items / pdf-render / excel-render / word-render / dom
+src/                      本地演示应用，不进发布包
+scripts/                  构建辅助脚本（如 copy-pdf-worker.js）
+tests/                    vitest 用例与 stub
+types/index.d.ts          对外类型声明
+```
+
+## 代码风格
+
+- **格式**：Prettier（`.prettierrc`：双引号、分号、2 空格、`trailingComma: es5`）。改完代码执行 `npm run format`。
+- **静态检查**：ESLint（`plugin:vue/essential` + `eslint:recommended` + `prettier`）。提交前 `npm run lint`。
+- **命名**：组件 PascalCase（`FilePreview.vue`），工具函数 camelCase，常量 UPPER_SNAKE_CASE，CSS 类名 `block__element--modifier`。
+- **注释**：中文，说明「为什么」而非「做了什么」；对外 API 使用 JSDoc。
+- **Vue**：保持 Options API；组件内部状态以 `data()` 返回，事件用 `$emit`，props 写 `validator`。
+- **异步资源**：PDF / Word / Excel 解析一律**动态 `import()`**，避免进入主包；新增渲染器需支持 `AbortController` 中断与 `loadingId` 竞态保护。
+- **资源释放**：只释放本库创建的 `blob:` URL（`__isObjectUrl === true`）。
+
+## Git 提交信息规范（优先中文）
+
+采用 **Conventional Commits**，由 `commitlint` + husky `commit-msg` 钩子强制校验。
+
+### 格式
+
+```
+<type>(<scope>): <subject>
+
+[可选 body]
+
+[可选 footer]
+```
+
+- 冒号使用**半角** `:` 并紧跟一个空格。
+- `subject` **优先中文**，简短祈使句，说明「做了什么」，不超过 50 字（硬上限 100 字符）。
+- `subject` 结尾**不加句号**。
+- 类型标签 `type`、`scope` 保持英文小写；描述部分使用中文。
+
+### type 取值（只能从以下选择）
+
+| type       | 用途                         |
+| ---------- | ---------------------------- |
+| `feat`     | 新功能                       |
+| `fix`      | 缺陷修复                     |
+| `docs`     | 文档 / 注释                  |
+| `style`    | 不影响逻辑的格式调整         |
+| `refactor` | 重构（非新增功能、非修 bug） |
+| `perf`     | 性能优化                     |
+| `test`     | 测试相关                     |
+| `build`    | 构建系统 / 依赖变更          |
+| `ci`       | CI 配置                      |
+| `chore`    | 杂项（发布、脚本、配置）     |
+| `revert`   | 回滚提交                     |
+
+### scope 建议值
+
+`pdf` / `excel` / `word` / `image` / `video` / `audio` / `viewer` / `thumb` / `preview` / `utils` / `types` / `build` / `deps` / `docs` / `test` / `release`
+
+scope 可省略（影响面跨模块时）。
+
+### 正确示例
+
+```text
+feat(pdf): 缩略图只渲染封面页
+fix(viewer): 修复图片拖拽偏移被 margin 覆盖
+refactor(utils): 拆分 resolve-items 的类型推断逻辑
+perf(pdf): PDF 构建改为按需加载，主包降至 88 KiB
+docs: 补充 PDF worker 部署说明
+test: 增加对象 URL 生命周期用例
+chore(release): 1.1.0
+```
+
+### 错误示例（会被 commit-msg 钩子拦截）
+
+```text
+update code                 # 缺少 type
+Fix: 修复问题                # type 必须小写
+feat：新增功能               # 冒号用了全角
+feat(pdf): 修复问题.         # 结尾不能有英文句点
+WIP                         # 不符合 Conventional Commits
+```
+
+### body / footer（可选）
+
+- `body` 说明变更动机、影响范围，每行可较长（commitlint 不限制行长）。
+- 破坏性变更在 footer 写 `BREAKING CHANGE: <说明>`，或 type 后加 `!`（如 `feat(core)!: 移除废弃别名`）。
+- 关联 Issue 写在 footer：`closes #12`。
+
+### 提交粒度
+
+- 一次提交只做一件事；重构与功能改动分开。
+- 提交前确保：`npm test` 通过、`npm run lint` 无错误、`npm run format:check` 通过。
+- 不要提交 `dist/`、`node_modules/`、`public/pdfjs/`、`.playwright-mcp/` 等生成物。
+- 不建议使用 `git commit --no-verify` 跳过钩子；确需跳过请在提交说明中注明原因。
+
+## 常用命令
+
+```bash
+nvm use               # 按 .nvmrc 切换 Node 版本
+npm run setup         # npm ci + 拷贝 PDF worker
+npm test              # vitest 单测
+npm run lint          # ESLint 自动修复
+npm run format        # Prettier 全仓格式化
+npm run format:check  # 仅检查格式
+npm run serve         # 本地演示（自动拷贝 PDF worker）
+npm run lib           # 构建库产物
+```
+
+## 修改约定
+
+- 新增文件类型支持 = 在 `type-handlers/thumbs` 加缩略格、`type-handlers/panes` 加全屏面板，并在 `utils/resolve-items.js` 的 `mediaKindFromType` 中注册。
+- 修改对外 API 时同步更新：`types/index.d.ts`、`README.md`、`CHANGELOG.md`（`[未发布]` 或新版本条目）。
+- 不修改 `package-lock.json` 的无关内容；依赖变更需说明原因。

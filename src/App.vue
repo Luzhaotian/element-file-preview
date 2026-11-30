@@ -29,11 +29,7 @@
           @change="onNativeFileChange"
         />
       </span>
-      <el-button
-        v-if="blobItems.length"
-        size="small"
-        @click="clearLocalBlobs"
-      >
+      <el-button v-if="blobItems.length" size="small" @click="clearLocalBlobs">
         清空本地上传
       </el-button>
     </section>
@@ -57,35 +53,38 @@ import {
 
 const SAMPLE_FILES = [
   {
-    url: "https://fuss10.elemecdn.com/e/5d/4a731a90594a4af544c0c25941171jpeg.jpeg",
+    url: "https://picsum.photos/id/1015/1200/800",
     type: "image/jpeg",
+    name: "photo-1.jpg",
   },
   {
-    url: "https://fuss10.elemecdn.com/8/27/f01c15bb73e1ef3793e64e6b7bbccjpeg.jpeg",
+    url: "https://picsum.photos/id/1025/1200/800",
+    name: "photo-2.jpg",
   },
   {
-    url: "https://fuss10.elemecdn.com/1/8e/aeffeb4de74e2fde4bd74fc7b4486jpeg.jpeg",
-    type: "image",
-  },
-  {
-    url: "https://cfcf2bb9-c341-4ede-bf8c-7b29cc059148.mdnplay.dev/shared-assets/videos/flower.webm",
+    url: "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm",
     type: "video/webm",
+    name: "flower.webm",
   },
   {
     url: "https://interactive-examples.mdn.mozilla.net/media/cc0-audio/t-rex-roar.mp3",
     type: "audio/mpeg",
+    name: "t-rex-roar.mp3",
   },
   {
     url: "https://mozilla.github.io/pdf.js/web/compressed.tracemonkey-pldi-09.pdf",
     type: "application/pdf",
+    name: "compressed.tracemonkey-pldi-09.pdf",
   },
   {
     url: "data:text/csv;charset=utf-8,Name,Score%0AAlice,92%0ABob,85%0ACharlie,97",
     type: "text/csv",
+    name: "scores.csv",
   },
   {
-    url: "https://raw.githubusercontent.com/mwilliamson/mammoth.js/master/test/test-data/simple-list.docx",
+    url: "https://unpkg.com/mammoth@1.12.0/test/test-data/simple-list.docx",
     type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    name: "simple-list.docx",
   },
 ];
 

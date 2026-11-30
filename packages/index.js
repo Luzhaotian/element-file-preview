@@ -23,14 +23,21 @@ export default {
   install,
 };
 
+// 数据 / 类型工具
 export {
   previewItemsFromFiles,
   revokePreviewObjectUrls,
   inferTypeFromFileName,
-  normalizePreviewItems,
   inferTypeFromUrl,
   mediaKindFromType,
+  normalizePreviewItems,
+  isPreviewSupported,
 } from "./utils/resolve-items";
+
+// 渲染器的可选配置（离线 / 内网部署时使用）
+export { configurePdf } from "./utils/pdf-render";
+export { configureExcel } from "./utils/excel-render";
+export { configureWord } from "./utils/word-render";
 
 export { FilePreview, FilePreviewThumb };
 

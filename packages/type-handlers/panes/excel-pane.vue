@@ -43,6 +43,11 @@ export default {
       type: String,
       required: true,
     },
+    /** 自定义解析器（覆盖全局 configureExcel 配置） */
+    parser: {
+      type: Function,
+      default: null,
+    },
   },
   data() {
     return {
@@ -68,26 +73,45 @@ export default {
       },
     },
   },
+  beforeDestroy() {
+    this.abortLoading();
+  },
   methods: {
     pause() {},
     resetPlayback() {},
+    abortLoading() {
+      this.loadingId += 1;
+      if (this._controller) {
+        this._controller.abort();
+        this._controller = null;
+      }
+    },
     async loadWorkbook() {
-      const id = ++this.loadingId;
+      this.abortLoading();
+      const id = this.loadingId;
+      const controller =
+        typeof AbortController !== "undefined" ? new AbortController() : null;
+      this._controller = controller;
       this.loading = true;
       this.error = false;
       this.errorMessage = "";
       this.sheets = [];
       this.activeSheetIndex = 0;
       try {
-        const sheets = await parseExcelSheets(this.url);
+        const sheets = await parseExcelSheets(this.url, {
+          parser: this.parser,
+          signal: controller ? controller.signal : null,
+        });
         if (id !== this.loadingId) return;
         this.sheets = sheets;
       } catch (err) {
         if (id !== this.loadingId) return;
         this.error = true;
-        this.errorMessage = err && err.message ? err.message : String(err || "");
+        this.errorMessage =
+          err && err.message ? err.message : String(err || "");
       } finally {
         if (id === this.loadingId) this.loading = false;
+        if (this._controller === controller) this._controller = null;
       }
     },
   },
@@ -97,8 +121,9 @@ export default {
 <style scoped>
 .excel-pane {
   width: min(1200px, 100%);
-  height: 100%;
-  margin: 0 auto;
+  /* 内容驱动高度，必要时在表格内滚动 */
+  max-height: 100%;
+  margin: auto;
   display: flex;
   flex-direction: column;
   padding: 20px 0;
@@ -110,6 +135,7 @@ export default {
   gap: 8px;
   margin-bottom: 10px;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .excel-pane__tab {
@@ -127,6 +153,8 @@ export default {
 }
 
 .excel-pane__table-wrap {
+  /* 内容高度自适应：少量数据时不要把整列撑满全屏 */
+  max-height: 100%;
   overflow: auto;
   background: #fff;
   border-radius: 6px;
@@ -143,6 +171,8 @@ export default {
   padding: 8px;
   min-width: 80px;
   font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .excel-pane__status,

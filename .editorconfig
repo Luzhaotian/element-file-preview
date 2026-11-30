@@ -1,0 +1,20 @@
+# EditorConfig 与 .prettierrc 保持一致（Prettier 会读取其中的缩进/换行配置）
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.md]
+# Markdown 需要行尾空格表示换行
+trim_trailing_whitespace = false
+
+[*.{yml,yaml}]
+indent_size = 2
+
+[Makefile]
+indent_style = tab

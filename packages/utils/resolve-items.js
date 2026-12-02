@@ -1,7 +1,10 @@
+import { debugLog } from "./debug";
+
 /** 常见图片扩展名 → MIME（用于从 URL 推断） */
 const IMAGE_EXT_TO_MIME = {
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
+  jfif: "image/jpeg",
   png: "image/png",
   gif: "image/gif",
   webp: "image/webp",
@@ -9,6 +12,10 @@ const IMAGE_EXT_TO_MIME = {
   svg: "image/svg+xml",
   ico: "image/x-icon",
   avif: "image/avif",
+  heic: "image/heic",
+  heif: "image/heif",
+  tif: "image/tiff",
+  tiff: "image/tiff",
 };
 
 const VIDEO_EXT_TO_MIME = {
@@ -17,6 +24,11 @@ const VIDEO_EXT_TO_MIME = {
   ogv: "video/ogg",
   mov: "video/quicktime",
   m4v: "video/x-m4v",
+  mkv: "video/x-matroska",
+  avi: "video/x-msvideo",
+  flv: "video/x-flv",
+  "3gp": "video/3gpp",
+  ts: "video/mp2t",
 };
 
 const AUDIO_EXT_TO_MIME = {
@@ -28,23 +40,48 @@ const AUDIO_EXT_TO_MIME = {
   aac: "audio/aac",
   flac: "audio/flac",
   opus: "audio/opus",
+  wma: "audio/x-ms-wma",
+  amr: "audio/amr",
+  aiff: "audio/aiff",
+  ape: "audio/x-ape",
 };
 
 const EXCEL_EXT_TO_MIME = {
   xls: "application/vnd.ms-excel",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12",
+  xlsb: "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
   csv: "text/csv",
+  tsv: "text/tab-separated-values",
 };
 
 const WORD_EXT_TO_MIME = {
   doc: "application/msword",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  odt: "application/vnd.oasis.opendocument.text",
+  rtf: "application/rtf",
 };
 
-/** 常见其他类型映射（如 pdf） */
+/** 其他常见文档类型（PDF 之外，渲染路径由上层决定） */
 const KNOWN_OTHER_EXT = {
   pdf: "application/pdf",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  txt: "text/plain",
+  md: "text/markdown",
+  json: "application/json",
+  js: "text/javascript",
+  html: "text/html",
+  xml: "application/xml",
+  // 压缩包 / 归档：不支持预览，但文件名与类型可正常推断，便于上层自行处理
+  zip: "application/zip",
+  rar: "application/vnd.rar",
+  "7z": "application/x-7z-compressed",
+  gz: "application/gzip",
+  tar: "application/x-tar",
+  bz2: "application/x-bzip2",
+  xz: "application/x-xz",
 };
 
 /** 允许显式传入的“语义类型”别名（不区分大小写） */
@@ -97,6 +134,23 @@ export function inferTypeFromFileName(name) {
   if (WORD_EXT_TO_MIME[ext]) return WORD_EXT_TO_MIME[ext];
   if (KNOWN_OTHER_EXT[ext]) return KNOWN_OTHER_EXT[ext];
   return "unknown";
+}
+
+/**
+ * 从文件名取扩展名（小写、不含点）；取不到返回 ""。
+ * 供业务侧自行识别“不支持预览但需要展示”的文件时使用。
+ * @param {string} name
+ * @returns {string}
+ */
+export function extensionOf(name) {
+  if (name == null || typeof name !== "string") return "";
+  const raw = name.trim();
+  // blob:/data: 这类 URL 没有可用的路径扩展名，直接跳过
+  if (/^(blob|data):/i.test(raw)) return "";
+  const base = basenameOf(raw);
+  const dot = base.lastIndexOf(".");
+  if (dot === -1 || dot === base.length - 1) return "";
+  return base.slice(dot + 1).toLowerCase();
 }
 
 /**
@@ -213,16 +267,20 @@ export function previewItemsFromFiles(files, options = {}) {
   }
   return list.map((blob) => {
     const name = blob instanceof File ? blob.name : "";
-    let type = (blob.type || "").trim();
-    if (
-      !type ||
-      type === "application/octet-stream" ||
-      type === "application/x-msdownload"
-    ) {
+    const browserType = (blob.type || "").trim();
+    let type = browserType;
+    // 浏览器常把 zip/heic 等报成 octet-stream（或空字符串），此时扩展名推断更可信
+    if (!type || /^(application|binary)\/octet-stream$/i.test(type)) {
       const fromName = inferTypeFromFileName(name);
       if (fromName !== "unknown") type = fromName;
     }
     if (!type) type = "application/octet-stream";
+    debugLog("file", "previewItemsFromFiles", {
+      name,
+      size: blob.size,
+      browserType,
+      resolvedType: type,
+    });
     const url = URL.createObjectURL(blob);
     return {
       url,
@@ -321,14 +379,21 @@ export function normalizePreviewItems(items, options = {}) {
     const supported = mediaKind !== null;
 
     if (!supported && shouldWarn) {
+      // 能推断出具体 MIME 的是「可识别但不支持预览」（如 zip/txt/pptx），
+      // 完全推断不出的才是类型未知，提示文案区分开。
+      const recognized = !!(type && type !== "unknown");
       const reason = !url
         ? "缺少 url"
-        : "类型无法识别或当前不支持预览，请为该条传入明确的 type（如 image/png、video/mp4、audio/mpeg）";
+        : recognized
+          ? "该文件可识别，但当前不支持预览（将显示占位格，可用 unsupported 插槽自定义）"
+          : "类型无法识别，请为该条传入明确的 type（如 image/png、video/mp4、audio/mpeg）";
       console.warn(`[FilePreview] ${reason}`, {
         index,
         url,
+        name,
         type,
         typeSource,
+        reason: recognized ? "unsupported-type" : "unknown-type",
       });
     }
 

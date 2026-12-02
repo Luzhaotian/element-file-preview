@@ -2,6 +2,19 @@
 
 本文件记录每次发布时的变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+### 修复
+
+- **中文 / 日文 / 韩文 PDF 只显示表格和线条、文字全部消失**：pdf.js 缺少 `cMapUrl` 时无法绘制未内嵌字体的 CID 字体（控制台报 `Ensure that the 'cMapUrl' API parameter is provided`）。现在 `renderPdfPagesToImages` 会自动探测 cMap 与标准字体（站点根 `/pdfjs/cmaps/` → unpkg → jsdelivr），业务侧零配置即可正确渲染 CJK。
+- **同源 PDF 资源探测路径错误**：动态 `import()` 的异步 chunk 中 `document.currentScript` 为 `null`，原逻辑会拼出 `/js/pdfjs/...` 导致同源探测永远失败、回落到 CDN。现统一以站点根为基准，离线 / 内网环境也能命中同源资源。
+- `scripts/copy-pdf-worker.js` 同步拷贝 `cmaps/`、`standard_fonts/`、`wasm/`（此前只拷 worker），`dist/pdfjs/` 为完整可部署目录。
+
+### 新增
+
+- **调试日志开关**：URL 加 `?debug=1` 或 `localStorage.setItem("file-preview-debug", "1")` 后输出上传、类型解析、PDF 资源探测与 Excel / Word 解析失败的详细日志（默认静默）。
+- 演示页把「示例资源」与「本地上传」拆成两个独立区块，各自带数量徽标；本地区为空时显示引导提示，避免把「追加到示例列表末尾」误看成「只上传了一个」。
+
 ## [1.1.0] - 2026-11-30
 
 ### 新增
@@ -12,10 +25,12 @@
 - 发布包内附带 **`dist/pdfjs/pdf.worker.min.mjs`**，并提供 `npm run copy:pdf-worker`；库构建会自动拷贝到 `dist/pdfjs/`。
 - **`types/index.d.ts`** 类型声明。
 - **单元测试（vitest）**：类型推断 / 归一化、PDF 渲染调度（分页、中断、销毁）、组件交互（开关预览、循环切换、对象 URL 生命周期）。
+- **`FilePreview` 新增属性 `showUnsupported`**（默认 `true`）与 **`unsupported` 作用域插槽**：控制不支持预览的文件如何展示。
 - **提交校验**：`commit-msg` 钩子接入 commitlint（Conventional Commits），`pre-commit` 钩子改为 `eslint --fix` + Prettier 双保险。
 - **格式化统一**：新增 `.editorconfig`、`.prettierignore` 细化忽略项；`format` / `format:check` 覆盖全仓，编辑器保存即格式化。
 - **AI 协作约定**：新增 `.cursorrules`，沉淀项目结构、代码风格、提交信息规范（中文优先）、常用命令与修改约定。
 - **Node 版本锁定**：新增 `.nvmrc`（`24.18.0`），`engines` 收紧为 `^22.22.2 || >=24.15.0`；新增 `npm run setup`（`npm ci` + 拷贝 PDF worker）。
+- **开发端口固定**：`devServer.port` 设为 **5174**；新增 `scripts/check-port.js` 启动前预检（端口占用直接失败并提示占用进程），支持 `PORT` 覆盖与 `npm run serve:force` 跳过。
 
 ### 变更
 
@@ -38,6 +53,10 @@
 - **`MediaPreviewViewer` 键盘事件**：仅在焦点位于预览层内时响应，避免常驻监听吞掉页面其他输入框的按键。
 - **`index` 入口导出** 的类型与运行时保持一致（`normalizePreviewItems` 等此前缺失于 README 与类型声明）。
 - 演示页样例资源改为稳定来源（原 `fuss10.elemecdn.com`、`raw.githubusercontent.com` 的 Word 样例多数环境不可达）。
+- **上传后文件“消失”**：`FilePreview` 此前会静默丢弃不支持预览的条目（zip/txt/pptx 等），用户上传后看不到文件。现在这些条目会渲染为**占位格**（显示扩展名 + 文件名），并保持 `urls` 原始顺序；可用 `showUnsupported` 关闭，或用 `unsupported` 插槽完全自定义。
+- **HEIC/HEIF/TIFF 破图**：浏览器无法解码这些图片时会显示破图，现按“不支持预览”转为占位格。
+- 扩展名识别补全：`heic/heif/tif/tiff/jfif`、`mkv/avi/flv/3gp/ts`、`wma/amr/aiff/ape`、`xlsb/ods/tsv`、`odt/rtf`，以及 `zip/rar/7z/txt/md/pptx` 等（可识别但不支持预览）。
+- 演示页上传后若含不支持的类型，会用 `$message` 提示数量与文件名；修复同一文件重复选择不触发 `change` 的问题。
 
 ### 移除
 

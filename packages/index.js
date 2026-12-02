@@ -32,12 +32,16 @@ export {
   mediaKindFromType,
   normalizePreviewItems,
   isPreviewSupported,
+  extensionOf,
 } from "./utils/resolve-items";
 
 // 渲染器的可选配置（离线 / 内网部署时使用）
 export { configurePdf } from "./utils/pdf-render";
 export { configureExcel } from "./utils/excel-render";
 export { configureWord } from "./utils/word-render";
+
+// 调试日志开关（URL ?debug=1 或 localStorage 也可开启）
+export { isPreviewDebugEnabled } from "./utils/debug";
 
 export { FilePreview, FilePreviewThumb };
 

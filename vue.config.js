@@ -13,6 +13,11 @@ module.exports = defineConfig({
   },
   // lib 构建产物不需要 sourcemap（否则 dist 体积会翻好几倍）
   productionSourceMap: false,
+  devServer: {
+    // 固定开发端口（webpack-dev-server 4 无 strictPort 选项；
+    // 若 5174 已被占用，vue-cli 会自动顺延到下一个空闲端口）
+    port: 5174,
+  },
   pages: {
     index: {
       entry: "src/main.js",

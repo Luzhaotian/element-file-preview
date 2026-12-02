@@ -116,6 +116,7 @@ export default {
 | `infinite`          | `Boolean`  | `true`   | 全屏左右切换是否首尾循环                                                              |
 | `excelParser`       | `Function` | `null`   | 自定义 Excel 解析器：`parser(arrayBuffer) => sheets`                                  |
 | `wordParser`        | `Function` | `null`   | 自定义 Word 解析器：`parser(arrayBuffer, type) => html`                               |
+| `showUnsupported`   | `Boolean`  | `true`   | 是否展示「可识别但不支持预览」文件的占位格（zip/txt/pptx 等）                          |
 
 ## `urls` 每一项
 
@@ -144,6 +145,32 @@ export default {
 
 本库只释放**自己创建的**对象 URL（`__isObjectUrl === true`）：`FilePreview` 会在 `urls` 中去掉某条时自动 revoke，并在组件销毁时 revoke 仍留在列表中的此类项。业务方自建的 `blob:` 地址不会被误释放；需要手动释放时调用 **`revokePreviewObjectUrls(items)`**（传 `{ onlyOwned: false }` 可释放所有 `blob:`）。
 
+### 不支持预览的文件
+
+上传 ZIP、TXT、PPTX 等无法预览的类型时，条目**不会被丢弃**，而是渲染为显示扩展名与文件名的**占位格**，并保持 `urls` 原始顺序：
+
+- `showUnsupported="false"`：完全不渲染这些条目
+- `unsupported` 作用域插槽：完全接管展示逻辑
+
+```vue
+<file-preview :urls="items">
+  <template #unsupported="{ items, thumbStyle }">
+    <a
+      v-for="item in items"
+      :key="item.url"
+      class="my-file"
+      :style="thumbStyle"
+      :href="item.url"
+      :download="item.name"
+    >
+      {{ item.name }}
+    </a>
+  </template>
+</file-preview>
+```
+
+HEIC / HEIF / TIFF 等浏览器无法解码的图片同样会显示为占位格（避免破图），需要预览时可先转码为 JPEG/WebP。
+
 ```javascript
 import {
   FilePreview,
@@ -170,8 +197,8 @@ this.urls = this.urls.concat(items);
 PDF.js 需要单独的 worker 文件。发布包里已附带 **`dist/pdfjs/pdf.worker.min.mjs`**：
 
 ```bash
-# 把 worker 放到业务站点的静态目录
-cp node_modules/element-file-preview/dist/pdfjs/pdf.worker.min.mjs public/pdfjs/
+# 把 pdfjs 运行时资源放到业务站点的静态目录（worker + cmaps + standard_fonts + wasm）
+cp -r node_modules/element-file-preview/dist/pdfjs public/pdfjs
 ```
 
 ```javascript
@@ -179,13 +206,15 @@ import { configurePdf } from "element-file-preview";
 
 configurePdf({
   workerSrc: "/pdfjs/pdf.worker.min.mjs", // 推荐：同源、离线可用
-  // cMapUrl: "/pdfjs/cmaps/",              // 含 CJK 等 CID 字体时
+  // cMapUrl: "/pdfjs/cmaps/",              // 含 CJK 等 CID 字体时（不配置会自动探测）
   // standardFontDataUrl: "/pdfjs/standard_fonts/",
   // wasmUrl: "/pdfjs/wasm/",               // 图片解码加速（可选）
 });
 ```
 
-未配置时的降级顺序：**同源约定路径 `<lib 目录>/pdfjs/pdf.worker.min.mjs` → unpkg → jsdelivr → 主线程（fake worker）**。严格 CSP / 内网环境请务必显式配置 `workerSrc`。
+**中文 PDF 文字不显示**：若控制台出现 `Ensure that the 'cMapUrl' API parameter is provided`，说明缺少 cMap，PDF 会渲染成「只剩线条和表格」。本库会按 **站点根 `/pdfjs/cmaps/` → unpkg → jsdelivr** 自动探测，因此只要把 `dist/pdfjs` 部署到站点根即可；放在其他路径时显式配置 `cMapUrl`。
+
+未配置 worker 时的降级顺序：**站点根 `/pdfjs/pdf.worker.min.mjs` → unpkg → jsdelivr → 主线程（fake worker）**。严格 CSP / 内网环境请务必显式配置 `workerSrc`。
 
 ### Excel
 
@@ -220,6 +249,19 @@ configureExcel({
 ```javascript
 import { configureWord } from "element-file-preview";
 configureWord({ parser: (arrayBuffer) => myConverter(arrayBuffer) });
+```
+
+## 调试日志
+
+默认静默。排查「上传后文件没出现 / 类型识别不对 / PDF 或表格解析异常」时，给页面 URL 加 `?debug=1`（或在控制台执行 `localStorage.setItem("file-preview-debug", "1")` 后刷新）：
+
+```text
+[FilePreview][upload] onNativeFileChange { count, names }
+[FilePreview][file]   previewItemsFromFiles { name, size, browserType, resolvedType }
+[FilePreview][resolve] urls → resolvedItems { urls, supported, unsupported, items }
+[FilePreview][pdf]    探测 cMap { probe, ok } / getDocument { workerSrc, cMapUrl, … }
+[FilePreview][excel]  解析失败 { url, error }
+[FilePreview][word]   解析失败 { url, type, error }
 ```
 
 ## 全屏预览行为
@@ -270,7 +312,14 @@ nvm use          # 切换 .nvmrc 指定的 Node 版本
 npm install
 npm test         # vitest：归一化、PDF 渲染调度、组件交互
 npm run lib      # 输出 dist/（含 dist/pdfjs/worker）
-npm run serve    # 演示应用（会自动拷贝 worker 到 public/pdfjs）
+npm run serve    # 演示应用（localhost:5174，会自动拷贝 worker 到 public/pdfjs）
+```
+
+开发端口固定为 **5174**（`vue.config.js` 的 `devServer.port`）。webpack-dev-server 4 没有 `strictPort`，端口被占用时会静默顺延；`serve` 前置了 `scripts/check-port.js` 预检，被占用时直接报错并提示占用进程：
+
+```bash
+PORT=5175 npm run serve   # 临时换端口
+npm run serve:force       # 跳过预检（沿用 vue-cli 自动顺延行为）
 ```
 
 演示页（`src/App.vue`）在固定网络示例之外，通过 **原生 `<input type="file" multiple>`**（由 `el-button` 触发 `click()`）选择本地文件，使用 **`previewItemsFromFiles`** 生成对象 URL 并拼入 `urls`，用于验证 Blob / 文件流预览与生命周期清理。

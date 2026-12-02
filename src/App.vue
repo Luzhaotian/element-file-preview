@@ -25,21 +25,38 @@
           class="local-file-input"
           type="file"
           multiple
-          accept="image/*,video/*,audio/*,application/pdf,.pdf,.xls,.xlsx,.csv,.doc,.docx,.mp3,.mp4,.webm,.wav,.ogg,.m4a"
+          accept=".png,.jpg,.jpeg,.gif,.webp,.bmp,.svg,.avif,.heic,.heif,.tif,.tiff,.mp4,.webm,.ogg,.ogv,.mov,.m4v,.mkv,.avi,.mp3,.wav,.m4a,.aac,.flac,.opus,.pdf,.xls,.xlsx,.xlsm,.csv,.tsv,.doc,.docx,.zip,.rar,.7z,.txt,.md"
           @change="onNativeFileChange"
         />
       </span>
-      <el-button v-if="blobItems.length" size="small" @click="clearLocalBlobs">
+      <el-button v-if="localItems.length" size="small" @click="clearLocalBlobs">
         清空本地上传
       </el-button>
     </section>
 
-    <section class="gallery-wrap" aria-label="示例媒体">
-      <file-preview :urls="previewUrls" />
+    <!-- 示例资源与本地文件分区展示：本地选了几个一眼可见 -->
+    <section class="block" aria-label="示例媒体">
+      <h2 class="block__title">
+        示例资源
+        <span class="block__badge">{{ sampleFiles.length }}</span>
+      </h2>
+      <file-preview :urls="sampleFiles" />
+    </section>
+
+    <section class="block" aria-label="本地上传">
+      <h2 class="block__title">
+        本地上传
+        <span class="block__badge">{{ localItems.length }}</span>
+      </h2>
+      <file-preview v-if="localItems.length" :urls="localItems" />
+      <p v-else class="block__empty">
+        还没有本地文件，点击上方「选择本地文件」即可添加（支持多选 / 多次追加）
+      </p>
     </section>
 
     <p class="hint">
-      点击缩略图打开预览；左右键可在「网络资源 + 本地上传」整列表中切换。
+      点击缩略图打开预览；左右键可在当前区块内切换。「本地上传」中的对象 URL
+      会在清空或离开页面时自动释放。
     </p>
   </div>
 </template>
@@ -49,7 +66,10 @@ import FilePreview from "../packages/components/FilePreview.vue";
 import {
   previewItemsFromFiles,
   revokePreviewObjectUrls,
+  normalizePreviewItems,
+  isPreviewSupported,
 } from "../packages/utils/resolve-items";
+import { debugLog } from "../packages/utils/debug";
 
 const SAMPLE_FILES = [
   {
@@ -99,8 +119,13 @@ export default {
     };
   },
   computed: {
-    previewUrls() {
-      return SAMPLE_FILES.concat(this.blobItems);
+    /** 示例区条目（静态，不含本地文件） */
+    sampleFiles() {
+      return SAMPLE_FILES;
+    },
+    /** 本地区条目：对象 URL 由本组件持有，清空或销毁时释放 */
+    localItems() {
+      return this.blobItems;
     },
   },
   beforeDestroy() {
@@ -114,9 +139,31 @@ export default {
     onNativeFileChange(ev) {
       const input = ev.target;
       if (!input || !input.files || !input.files.length) return;
-      const items = previewItemsFromFiles(Array.from(input.files));
-      this.blobItems = this.blobItems.concat(items);
+      const files = Array.from(input.files);
+      debugLog("upload", "onNativeFileChange", {
+        count: files.length,
+        names: files.map((f) => f.name),
+      });
+      // 先清空 input，避免同一文件重复选择时不触发 change
       input.value = "";
+      const items = previewItemsFromFiles(files);
+      this.blobItems = this.blobItems.concat(items);
+      debugLog("upload", "blobItems updated", {
+        added: items.length,
+        total: this.blobItems.length,
+      });
+      // 只为提示文案做一次静默归一化（warn: false，避免与组件内的告警重复）
+      const skipped = items.filter(
+        (item) =>
+          !isPreviewSupported(normalizePreviewItems([item], { warn: false })[0])
+      );
+      if (skipped.length) {
+        this.$message.info(
+          `${skipped.length} 个文件暂不支持预览，已显示为占位格：${skipped
+            .map((i) => i.name || i.type)
+            .join("、")}`
+        );
+      }
     },
     clearLocalBlobs() {
       revokePreviewObjectUrls(this.blobItems);
@@ -201,9 +248,43 @@ body,
   margin: 0;
 }
 
-.gallery-wrap {
+/* 示例 / 本地上传 分区 */
+.block {
   max-width: 900px;
-  margin: 0 auto 20px;
+  margin: 0 auto 28px;
+}
+
+.block__title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.block__badge {
+  min-width: 22px;
+  padding: 0 7px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  color: #409eff;
+  background: #ecf5ff;
+  border-radius: 10px;
+}
+
+.block__empty {
+  margin: 0;
+  padding: 32px 16px;
+  font-size: 13px;
+  color: #909399;
+  text-align: center;
+  background: #fff;
+  border: 1px dashed #dcdfe6;
+  border-radius: 8px;
 }
 
 .hint {

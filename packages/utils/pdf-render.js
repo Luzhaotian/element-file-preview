@@ -11,9 +11,14 @@
  * 若 worker 完全不可用，会自动退回主线程（fake worker），只是大文件会卡 UI。
  */
 
+import { debugLog } from "./debug";
+
 let pdfjsLibPromise = null;
 let workerUrlPromise = null;
 let mainThreadWorkerPromise = null;
+let pdfAssetsPromise = null;
+/** 探测结果缓存；`null` 表示尚未探测 */
+let pdfAssets = null;
 
 function ensurePromiseWithResolvers() {
   if (typeof Promise.withResolvers === "function") return;
@@ -68,8 +73,9 @@ export function configurePdf(options = {}) {
     }
   }
   window.__FILE_PREVIEW_PDF_CONFIG__ = cfg;
-  // 配置变化后需要重新解析 worker
+  // 配置变化后需要重新解析 worker / 静态资源
   workerUrlPromise = null;
+  pdfAssetsPromise = null;
 }
 
 function applyWorkerSrc(lib, workerSrc) {
@@ -78,21 +84,29 @@ function applyWorkerSrc(lib, workerSrc) {
   lib.GlobalWorkerOptions.workerSrc = workerSrc || "";
 }
 
-/** 从当前脚本地址推导 baseURL（lib 构建产物是 UMD，可能从任意目录加载）。 */
-function detectBaseUrl() {
-  if (typeof document === "undefined") return "/";
-  const script = document.currentScript;
-  const src = (script && script.src) || "";
-  if (!src) return "/";
-  return src.slice(0, src.lastIndexOf("/") + 1);
-}
-
 function absoluteUrl(url) {
   try {
     return new URL(url, document.baseURI).href;
   } catch {
     return url;
   }
+}
+
+/**
+ * 站点根目录（`/` 的绝对地址）。
+ *
+ * worker / cMap 这类静态资源通常部署在站点根下，而不是 webpack 产出的 `js/` chunk 目录。
+ * `document.currentScript` 在异步 chunk（动态 import）里为 null，用它推导 baseURL 会得到
+ * 错误目录（如 `/js/pdfjs/...`），因此同源探测统一以站点根为基准。
+ */
+function siteRootUrl() {
+  if (typeof location === "undefined") return "/";
+  return `${location.origin}/`;
+}
+
+/** worker 与静态资源共用的「同源约定目录」 */
+function sameOriginAssetUrl(file) {
+  return absoluteUrl(`${siteRootUrl()}pdfjs/${file}`);
 }
 
 function canFetch(url) {
@@ -108,10 +122,9 @@ async function resolveWorkerUrl(lib) {
   if (cfg.workerSrc) return absoluteUrl(cfg.workerSrc);
 
   const version = (lib && lib.version) || "6.5.438";
-  const base = detectBaseUrl();
   const candidates = [
-    // 同源约定：把 pdf.worker.min.mjs 放到 lib 产物同级目录的 pdfjs/ 下
-    absoluteUrl(`${base}pdfjs/pdf.worker.min.mjs`),
+    // 同源约定：站点根目录下的 pdfjs/（与 copy-pdf-worker.js 的产物路径一致）
+    sameOriginAssetUrl("pdf.worker.min.mjs"),
     `https://unpkg.com/pdfjs-dist@${version}/legacy/build/pdf.worker.min.mjs`,
     `https://cdn.jsdelivr.net/npm/pdfjs-dist@${version}/legacy/build/pdf.worker.min.mjs`,
   ];
@@ -120,6 +133,53 @@ async function resolveWorkerUrl(lib) {
     if (await canFetch(url)) return url;
   }
   return "";
+}
+
+/**
+ * 业务未配置 cMap / 标准字体时，按「同源约定 → CDN」探测资源目录。
+ *
+ * 缺少 cMapUrl 时，未内嵌字体的中文 / 日文 / 韩文 PDF 会渲染成
+ * 「只剩线条和表格、文字全部消失」（控制台报 `Ensure that the 'cMapUrl' API parameter is provided`），
+ * 因此这里与 worker 一样做自动探测，业务侧零配置也能正常显示 CJK。
+ *
+ * @returns {Promise<{ cMapUrl: string, standardFontDataUrl: string }>}
+ */
+async function resolvePdfAssets(lib) {
+  const cfg = readPdfConfig();
+  const version = (lib && lib.version) || "6.5.438";
+  const candidates = [
+    // 同源约定：与 worker 同级的 cmaps/ 与 standard_fonts/
+    {
+      cMapUrl: sameOriginAssetUrl("cmaps/"),
+      standardFontDataUrl: sameOriginAssetUrl("standard_fonts/"),
+    },
+    {
+      cMapUrl: `https://unpkg.com/pdfjs-dist@${version}/cmaps/`,
+      standardFontDataUrl: `https://unpkg.com/pdfjs-dist@${version}/standard_fonts/`,
+    },
+    {
+      cMapUrl: `https://cdn.jsdelivr.net/npm/pdfjs-dist@${version}/cmaps/`,
+      standardFontDataUrl: `https://cdn.jsdelivr.net/npm/pdfjs-dist@${version}/standard_fonts/`,
+    },
+  ];
+  let picked = null;
+  for (const candidate of candidates) {
+    const probe = `${candidate.cMapUrl}UniGB-UCS2-H.bcmap`;
+    // eslint-disable-next-line no-await-in-loop
+    const ok = await canFetch(probe);
+    debugLog("pdf", "探测 cMap", { probe, ok });
+    if (ok) {
+      picked = candidate;
+      break;
+    }
+  }
+  const assets = {
+    cMapUrl: cfg.cMapUrl || (picked ? picked.cMapUrl : ""),
+    standardFontDataUrl:
+      cfg.standardFontDataUrl || (picked ? picked.standardFontDataUrl : ""),
+  };
+  pdfAssets = assets;
+  return assets;
 }
 
 /** worker 不可用时，主线程加载 WorkerMessageHandler（pdf.js 的 fake worker 机制）。 */
@@ -186,7 +246,11 @@ async function loadPdfJsLib() {
     .then(async (lib) => {
       if (lib.GlobalWorkerOptions) {
         if (!workerUrlPromise) workerUrlPromise = resolveWorkerUrl(lib);
-        const workerSrc = await workerUrlPromise;
+        if (!pdfAssetsPromise) pdfAssetsPromise = resolvePdfAssets(lib);
+        const [workerSrc] = await Promise.all([
+          workerUrlPromise,
+          pdfAssetsPromise,
+        ]);
         applyWorkerSrc(lib, workerSrc);
         if (!workerSrc) {
           await loadMainThreadWorker().catch(() => {});
@@ -226,6 +290,16 @@ function resolveCanvasScale(page) {
   return Math.max(1, Math.min(maxSide / longSide, 2));
 }
 
+/** 已解析的 cMap / 标准字体地址（可能为空串，表示未探测到） */
+function readPdfAssets() {
+  if (pdfAssets) return pdfAssets;
+  const cfg = readPdfConfig();
+  return {
+    cMapUrl: cfg.cMapUrl || "",
+    standardFontDataUrl: cfg.standardFontDataUrl || "",
+  };
+}
+
 async function readPdfInput(input) {
   if (input instanceof ArrayBuffer) return input;
   if (ArrayBuffer.isView(input)) {
@@ -245,12 +319,16 @@ async function readPdfInput(input) {
 
 function buildDocumentParams(source) {
   const cfg = readPdfConfig();
+  const assets = readPdfAssets();
   const params = {
     ...(source instanceof ArrayBuffer ? { data: source } : { url: source }),
   };
-  if (cfg.cMapUrl) params.cMapUrl = cfg.cMapUrl;
-  if (cfg.standardFontDataUrl)
-    params.standardFontDataUrl = cfg.standardFontDataUrl;
+  // 未显式配置时使用自动探测到的同源 / CDN 地址，保证 CJK 文字正常渲染
+  const cMapUrl = cfg.cMapUrl || assets.cMapUrl;
+  const standardFontDataUrl =
+    cfg.standardFontDataUrl || assets.standardFontDataUrl;
+  if (cMapUrl) params.cMapUrl = cMapUrl;
+  if (standardFontDataUrl) params.standardFontDataUrl = standardFontDataUrl;
   if (cfg.wasmUrl) params.wasmUrl = cfg.wasmUrl;
   // pdfjs-dist 6+ 已移除 eval 渲染路径；仅在显式配置时透传（兼容旧运行时）
   if (typeof cfg.isEvalSupported === "boolean") {
@@ -291,7 +369,18 @@ export async function renderPdfPagesToImages(input, options = {}) {
   const source = await readPdfInput(input);
   if (signal && signal.aborted) return [];
 
-  const loadingTask = pdfjsLib.getDocument(buildDocumentParams(source));
+  const params = buildDocumentParams(source);
+  debugLog("pdf", "getDocument", {
+    input: typeof input === "string" ? input : "[binary]",
+    workerSrc: pdfjsLib.GlobalWorkerOptions
+      ? pdfjsLib.GlobalWorkerOptions.workerSrc
+      : "",
+    cMapUrl: params.cMapUrl || "",
+    standardFontDataUrl: params.standardFontDataUrl || "",
+    maxPages,
+    pageNumbers,
+  });
+  const loadingTask = pdfjsLib.getDocument(params);
   const abort = () => {
     try {
       if (typeof loadingTask.destroy === "function") loadingTask.destroy();

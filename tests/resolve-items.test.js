@@ -134,12 +134,30 @@ describe("normalizePreviewItems", () => {
     expect(item.mediaKind).toBe("image");
   });
 
-  it("不支持的项标记 supported=false 且 mediaKind=null", () => {
-    const [item] = normalizePreviewItems([{ url: "https://x/a.zip" }], silent);
+  it("完全无法识别的类型标记 supported=false 且 typeSource=none", () => {
+    const [item] = normalizePreviewItems([{ url: "https://x/a.foo" }], silent);
     expect(item.supported).toBe(false);
     expect(item.mediaKind).toBeNull();
     expect(item.typeSource).toBe("none");
     expect(isPreviewSupported(item)).toBe(false);
+  });
+
+  it("可识别但不支持预览的类型（zip/txt）仍保留推断出的 MIME", () => {
+    const [zip, txt] = normalizePreviewItems(
+      [{ url: "https://x/a.zip" }, { name: "notes.txt" }],
+      silent
+    );
+    expect(zip).toMatchObject({
+      supported: false,
+      mediaKind: null,
+      type: "application/zip",
+      typeSource: "inferred",
+    });
+    expect(txt).toMatchObject({
+      supported: false,
+      type: "text/plain",
+      typeSource: "inferred",
+    });
   });
 
   it("非生产环境会 warn 不支持的项，可关闭", () => {
@@ -179,6 +197,26 @@ describe("previewItemsFromFiles / revokePreviewObjectUrls", () => {
     const blob = makeFile("b.pdf", "application/octet-stream");
     const [item] = previewItemsFromFiles(blob);
     expect(item.type).toBe("application/pdf");
+  });
+
+  it("新增扩展名（heic/zip/mkv/tsv）可被识别", () => {
+    const items = previewItemsFromFiles([
+      makeFile("photo.heic", "application/octet-stream"),
+      makeFile("archive.zip", ""),
+      makeFile("movie.mkv", "application/octet-stream"),
+      makeFile("data.tsv", ""),
+    ]);
+    expect(items.map((i) => i.type)).toEqual([
+      "image/heic",
+      "application/zip",
+      "video/x-matroska",
+      "text/tab-separated-values",
+    ]);
+  });
+
+  it("浏览器给出的具体 MIME 不被扩展名覆盖", () => {
+    const [item] = previewItemsFromFiles([makeFile("a.jpg", "image/jpeg")]);
+    expect(item.type).toBe("image/jpeg");
   });
 
   it("只释放本库创建的对象 URL（onlyOwned 默认 true）", () => {

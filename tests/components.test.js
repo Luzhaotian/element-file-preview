@@ -105,6 +105,25 @@ describe("FilePreview", () => {
     wrapper.destroy();
   });
 
+  it("同一个对象 URL 只释放一次（移除时已释放，销毁时不重复释放）", async () => {
+    const revoked = [];
+    const originalRevoke = URL.revokeObjectURL;
+    URL.revokeObjectURL = (u) => revoked.push(u);
+    const blobItem = {
+      url: "blob:http://localhost/once",
+      type: "image/png",
+      __isObjectUrl: true,
+    };
+    wrapper = mount(FilePreview, { propsData: { urls: [blobItem] } });
+    await Vue.nextTick();
+    await wrapper.setProps({ urls: [] });
+    await Vue.nextTick();
+    // 组件销毁时 urls 仍为空，不应再释放一次
+    wrapper.destroy();
+    expect(revoked).toEqual(["blob:http://localhost/once"]);
+    URL.revokeObjectURL = originalRevoke;
+  });
+
   it("urls 中由业务方自建的 blob URL 不会被误释放", async () => {
     const revoked = [];
     const originalRevoke = URL.revokeObjectURL;
@@ -132,6 +151,83 @@ describe("FilePreview", () => {
     expect(wrapper.find(".file-preview-tile").attributes("style")).toContain(
       "width: 96px"
     );
+    wrapper.destroy();
+  });
+
+  it("不支持预览的条目显示占位格，而不是静默消失", async () => {
+    wrapper = mount(FilePreview, {
+      propsData: {
+        urls: [
+          IMAGE,
+          { url: "https://x/b.zip", name: "b.zip" },
+          { url: "https://x/c.txt", name: "c.txt" },
+        ],
+      },
+    });
+    await Vue.nextTick();
+    expect(wrapper.findAll(".file-preview-thumb")).toHaveLength(1);
+    const placeholders = wrapper.findAll(".file-preview-tile--unsupported");
+    expect(placeholders).toHaveLength(2);
+    expect(placeholders.at(0).text()).toContain("ZIP");
+    expect(placeholders.at(0).text()).toContain("b.zip");
+    expect(placeholders.at(0).attributes("title")).toContain("不支持预览");
+    wrapper.destroy();
+  });
+
+  it("占位格保持 urls 原始顺序，且 HEIC 等无法解码的图片按占位处理", async () => {
+    wrapper = mount(FilePreview, {
+      propsData: {
+        urls: [
+          { url: "https://x/a.zip", name: "a.zip" },
+          IMAGE,
+          { url: "https://x/b.heic", name: "b.heic" },
+          VIDEO,
+        ],
+      },
+    });
+    await Vue.nextTick();
+
+    const tiles = wrapper.findAll(".file-preview-tile");
+    expect(tiles).toHaveLength(4);
+    // 顺序：zip 占位 → 图片 → heic 占位 → 视频
+    expect(tiles.at(0).classes()).toContain("file-preview-tile--unsupported");
+    expect(tiles.at(0).text()).toContain("ZIP");
+    expect(tiles.at(1).find(".file-preview-thumb__img").exists()).toBe(true);
+    expect(tiles.at(2).classes()).toContain("file-preview-tile--unsupported");
+    expect(tiles.at(2).text()).toContain("HEIC");
+    expect(tiles.at(3).find("video").exists()).toBe(true);
+    // HEIC 不应被渲染成 <img>（否则是破图）
+    expect(wrapper.findAll("img.file-preview-thumb__img")).toHaveLength(1);
+
+    wrapper.destroy();
+  });
+
+  it("showUnsupported=false 时不渲染占位格", async () => {
+    wrapper = mount(FilePreview, {
+      propsData: {
+        urls: [IMAGE, { url: "https://x/b.zip", name: "b.zip" }],
+        showUnsupported: false,
+      },
+    });
+    await Vue.nextTick();
+    expect(wrapper.findAll(".file-preview-tile")).toHaveLength(1);
+    expect(wrapper.find(".file-preview-tile--unsupported").exists()).toBe(
+      false
+    );
+    wrapper.destroy();
+  });
+
+  it("unsupported 插槽可完全接管占位渲染", async () => {
+    wrapper = mount(FilePreview, {
+      propsData: { urls: [{ url: "https://x/b.zip", name: "b.zip" }] },
+      scopedSlots: {
+        unsupported: `<div class="custom-unsupported" slot-scope="{ items }">{{ items.length }} 个不支持</div>`,
+      },
+    });
+    await Vue.nextTick();
+    const custom = wrapper.find(".custom-unsupported");
+    expect(custom.exists()).toBe(true);
+    expect(custom.text()).toBe("1 个不支持");
     wrapper.destroy();
   });
 });

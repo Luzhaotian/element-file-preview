@@ -57,9 +57,13 @@ export interface ConfigureWordOptions {
 export function configurePdf(options?: ConfigurePdfOptions): void;
 export function configureExcel(options?: ConfigureExcelOptions): void;
 export function configureWord(options?: ConfigureWordOptions): void;
+/** 调试日志是否开启（URL ?debug=1 或 localStorage 设置） */
+export function isPreviewDebugEnabled(): boolean;
 
 export function inferTypeFromFileName(name: string): string;
 export function inferTypeFromUrl(url: string): string;
+/** 从文件名取扩展名（小写、不含点）；取不到返回 "" */
+export function extensionOf(name: string): string;
 export function mediaKindFromType(type: string): MediaKind | null;
 export function normalizePreviewItems(
   items: FilePreviewItem[],

@@ -56,6 +56,7 @@ function installFakeDom() {
     }),
   };
   global.window = { location: { href: "http://localhost/" } };
+  global.location = { origin: "http://localhost" };
   global.fetch = async () => ({ ok: true });
 }
 
@@ -165,5 +166,32 @@ describe("renderPdfPagesToImages", () => {
     );
     expect(calls[0].cMapUrl).toBe("/cmaps/");
     configurePdf({ workerSrc: null, cMapUrl: null });
+  });
+
+  it("未配置时自动探测站点根 /pdfjs 下的 cMap 与标准字体", async () => {
+    // 前面的用例已初始化过 pdf.js（模块级 promise / window 缓存），
+    // 这里重置模块并清掉全局缓存，确保探测真的重新执行。
+    vi.resetModules();
+    delete window.__FILE_PREVIEW_PDFJS__;
+    delete window.__FILE_PREVIEW_PDF_CONFIG__;
+    const probed = [];
+    global.fetch = async (url) => {
+      probed.push(url);
+      return { ok: String(url).includes("/pdfjs/") };
+    };
+    const { renderPdfPagesToImages } =
+      await import("../packages/utils/pdf-render");
+    setDocument(makeFakeDocument(1));
+    await renderPdfPagesToImages("http://x/a.pdf");
+
+    // 同源探测必须命中站点根，而不是异步 chunk 所在目录（如 /js/pdfjs/）
+    expect(probed).toContain("http://localhost/pdfjs/cmaps/UniGB-UCS2-H.bcmap");
+    expect(calls[0].cMapUrl).toBe("http://localhost/pdfjs/cmaps/");
+    expect(calls[0].standardFontDataUrl).toBe(
+      "http://localhost/pdfjs/standard_fonts/"
+    );
+    expect(fakeLib.GlobalWorkerOptions.workerSrc).toBe(
+      "http://localhost/pdfjs/pdf.worker.min.mjs"
+    );
   });
 });

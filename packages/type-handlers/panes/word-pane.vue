@@ -10,6 +10,7 @@
 
 <script>
 import { renderWordToHtml } from "../../utils/word-render";
+import { debugLog } from "../../utils/debug";
 
 export default {
   name: "ViewerWordPane",
@@ -83,6 +84,11 @@ export default {
         this.error = true;
         this.errorMessage =
           err && err.message ? err.message : String(err || "");
+        debugLog("word", "解析失败", {
+          url: this.url,
+          type: this.type,
+          error: this.errorMessage,
+        });
       } finally {
         if (id === this.loadingId) this.loading = false;
         if (this._controller === controller) this._controller = null;

@@ -41,7 +41,7 @@
     "vue": "^2.6.0"
   },
   "scripts": {
-    "serve": "npm run copy:pdf-worker && vue-cli-service serve",
+    "serve": "npm run copy:pdf-worker && node scripts/check-port.js && vue-cli-service serve",
     "build": "vue-cli-service build",
     "lint": "vue-cli-service lint src packages tests scripts *.js",
     "lint:ci": "vue-cli-service lint --no-fix src packages tests scripts *.js",
@@ -55,7 +55,8 @@
     "build:lib": "vue-cli-service build --target lib --name element-file-preview packages/index.js && node scripts/copy-pdf-worker.js dist/pdfjs",
     "copy:pdf-worker": "node scripts/copy-pdf-worker.js",
     "lint:commit": "commitlint --edit",
-    "setup": "npm ci && npm run copy:pdf-worker"
+    "setup": "npm ci && npm run copy:pdf-worker",
+    "serve:force": "npm run copy:pdf-worker && vue-cli-service serve"
   },
   "lint-staged": {
     "*.{js,vue}": [

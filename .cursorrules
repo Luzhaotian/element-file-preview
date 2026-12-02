@@ -123,7 +123,7 @@ npm test              # vitest 单测
 npm run lint          # ESLint 自动修复
 npm run format        # Prettier 全仓格式化
 npm run format:check  # 仅检查格式
-npm run serve         # 本地演示（自动拷贝 PDF worker）
+npm run serve         # 本地演示，端口 5174（预检占用 + 自动拷贝 PDF worker）
 npm run lib           # 构建库产物
 ```
 

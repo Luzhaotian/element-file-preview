@@ -35,6 +35,7 @@
 
 <script>
 import { parseExcelSheets } from "../../utils/excel-render";
+import { debugLog } from "../../utils/debug";
 
 export default {
   name: "ViewerExcelPane",
@@ -109,6 +110,10 @@ export default {
         this.error = true;
         this.errorMessage =
           err && err.message ? err.message : String(err || "");
+        debugLog("excel", "解析失败", {
+          url: this.url,
+          error: this.errorMessage,
+        });
       } finally {
         if (id === this.loadingId) this.loading = false;
         if (this._controller === controller) this._controller = null;
